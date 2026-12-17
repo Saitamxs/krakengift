@@ -6,7 +6,7 @@
 <title>KrakenGift</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="config.js"></script>
-<script src="https://unpkg.com/@tonconnect/ui@2/dist/tonconnect-ui.min.js"></script>
+<script src="tonconnect-ui.min.js"></script>
 <style>
 :root{--bg:#151a2e;--bg2:#1d2340;--card:#262d4a;--line:#ffffff1a;--tx:#fff;--mut:#9aa3c7;--acc:#6b7bff;--acc2:#8a5cf6;--grn:#4cd98a;--red:#ff5a6a}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -205,6 +205,7 @@ header .bal{margin-left:auto}
  <nav>
   <button data-v="home" onclick="go('home')">Игры</button>
   <button data-v="cases" onclick="go('cases')">Кейсы</button>
+  <button data-v="tasks" onclick="go('tasks')">Задания</button>
   <button data-v="bonus" onclick="go('bonus')">Бонусы</button>
  </nav>
 </div>
@@ -307,7 +308,7 @@ function go(v,arg){
  clearInterval(tick);view=v;
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===({case:'cases',game:'home',up:'home',rocket:'home',race:'home',mansion:'home',arena:'home',advent:'bonus',admin:'',profile:''}[v]??v)));
  const el=document.getElementById('view');el.scrollTop=0;el.classList.remove('vin');void el.offsetWidth;el.classList.add('vin');
- ({mansion:renderMansion,arena:renderArena,home:renderHome,bonus:renderBonus,advent:renderAdvent,admin:renderAdmin,race:renderRace,cases:renderCases,rocket:renderRocket,case:renderCase,game:renderGame,profile:renderProfile,up:renderUp})[v](el,arg);
+ ({tasks:renderTasks,mansion:renderMansion,arena:renderArena,home:renderHome,bonus:renderBonus,advent:renderAdvent,admin:renderAdmin,race:renderRace,cases:renderCases,rocket:renderRocket,case:renderCase,game:renderGame,profile:renderProfile,up:renderUp})[v](el,arg);
 }
 
 /* ---------- главная ---------- */
@@ -379,9 +380,10 @@ async function openCase(id){
  const useTok=C.price>0&&S.tok&&S.tok[id]>0;const n=C.price===0||useTok?1:mul,cost=useTok?0:C.price*n;
  if(C.once){if(!S.freeOn){toast('Кейс уже открыт');return}S.freeOn=0;save()}
  if(id==='daily'&&dailyLeft()>0)return;
+ if(id==='daily'&&API&&tg&&tg.initData&&!(await subGate()))return;
  if(cost>S.bal){toast('Не хватает баланса — пополни в профиле');return}
  busy=true;setBal(-cost);if(useTok){S.tok[id]--;save()}
- if(id==='daily'){S.lastDaily=Date.now();save()}
+ if(id==='daily'){S.lastDaily=Date.now();save();apiPost('/sync',{daily:S.lastDaily})}
  const res=[];for(let i=0;i<n;i++)res.push(pick(C.loot));
  document.getElementById('ctl').innerHTML=`<div class="pill">Открываем…</div>`;sfx('spin');
  fillStrip(id,res[0]);
@@ -419,7 +421,7 @@ async function applyPromo(){
  let h='';try{h=await sha(v)}catch(e){}
  if(h===PO){if(S.usedOn){toast('Промокод уже использован');return}S.usedOn=true;S.onafov=3;S.freeOn=1;save();toast('Бонус +30% на 3 пополнения и бесплатный кейс!');document.getElementById('pin').value=''}
  else if(h===PH){S.promo=true;setBal(PR);toast('Промокод активирован: +'+PR+' ₽');document.getElementById('pin').value=''}
- else toast('Неверный промокод')}
+ else{const j=await upost('/promo/use',{code:v});if(j){document.getElementById('pin').value='';toast('Промокод активирован: '+j.desc);grants()}else if(!API)toast('Неверный промокод')}}
 function topup(stars){
  stars=Math.floor(+stars);if(!(stars>=1)){toast('Минимум 1 звезда');return}
  if(!BOT){toast('Бот не передал свой юзернейм — запусти мини-апп из бота');return}
@@ -844,6 +846,29 @@ function advClaim(i){const d=addDays(advStart(),i);if(S.adv[d]||d!==todayStr())r
  if(r.t==='money')setBal(r.v);else if(r.t==='item')S.inv.push({k:r.v,id:Date.now()+Math.random()});else S.tok[r.v]=(S.tok[r.v]||0)+1;
  save();sfx('win');confetti();
  modal(`<h3>Награда дня!</h3>${r.t==='item'?`<div class="drops" style="grid-template-columns:1fr 1fr 1fr"><div></div>${card(r.v)}<div></div></div>`:r.t==='money'?`<div class="gmult">+${r.v} ₽</div>`:`<div class="gmult">🎟️ Кейс «${CASES[r.v].n}»</div>`}<button class="btn" style="width:100%" onclick="closeModal();go('advent')">Ок</button>`)}
+/* ---------- задания, подписки ---------- */
+async function upost(path,body){
+ if(!API||!tg||!tg.initData)return null;
+ try{const r=await fetch(API+path,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(Object.assign({init:tg.initData},body||{}))});const j=await r.json();if(!j.ok){toast(j.err||'Ошибка');return null}return j}
+ catch(e){toast('Нет связи с сервером');return null}}
+function openLink(u){if(tg&&tg.openTelegramLink&&/^https:\/\/t\.me\//.test(u))tg.openTelegramLink(u);else if(tg&&tg.openLink)tg.openLink(u);else window.open(u,'_blank')}
+async function renderTasks(el){
+ el.innerHTML='<h2>Задания</h2><div id="tl"><div class="mut">Загрузка…</div></div>';
+ if(!API||!tg||!tg.initData){document.getElementById('tl').innerHTML='<div class="pill">Задания работают при запущенном сервере и только из Telegram</div>';return}
+ const j=await upost('/tasks/list',{});if(!j||view!=='tasks')return;
+ document.getElementById('tl').innerHTML=j.tasks.length?j.tasks.map(taskCard).join(''):'<div class="empty">Заданий пока нет</div>';
+}
+function taskCard(t){
+ const link=t.url||(t.kind==='sub'?'https://t.me/'+t.target.replace('@',''):'');
+ const btn=t.done?`<div class="pill" style="padding:10px">✅ ${t.daily?'Сегодня выполнено':'Выполнено'}</div>`
+  :`<div class="row">${link?`<button class="btn sec" style="flex:1;padding:12px" data-u="${esc(link)}" onclick="openLink(this.dataset.u)">Перейти</button>`:''}<button class="btn" style="flex:1;padding:12px" onclick="taskClaim(${t.id})">Проверить</button></div>`;
+ return `<div class="panel"><div class="row"><div style="flex:1"><b>${esc(t.title)}</b>${t.desc?`<div class="mut">${esc(t.desc)}</div>`:''}</div><span class="price">+${fmt(t.reward)} ₽</span></div><div style="margin-top:10px">${btn}</div>${t.daily?'<div class="mut" style="margin-top:6px">Награда каждый день</div>':''}</div>`}
+async function taskClaim(id){const j=await upost('/tasks/claim',{id});if(!j)return;sfx('coin');toast('Задание выполнено: +'+fmt(j.reward)+' ₽');grants();setTimeout(()=>{if(view==='tasks')go('tasks')},600)}
+async function subGate(){
+ try{const r=await fetch(API+'/sub/check',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({init:tg.initData})});const j=await r.json();
+  if(!j.ok||j.all)return true;
+  modal(`<h3>Подпишись, чтобы открыть кейс</h3>${j.list.map(x=>`<div class="arow"><div class="av0">${x.ok?'✅':'➕'}</div><div style="flex:1"><b>@${esc(x.chat)}</b>${x.err?'<br><small>бот не смог проверить</small>':''}</div>${x.ok?'':`<button class="mini g" data-u="${esc(x.link)}" onclick="openLink(this.dataset.u)">Открыть</button>`}</div>`).join('')}<div class="row" style="margin-top:12px"><button class="btn" onclick="closeModal();openCase('daily')">Проверить</button><button class="btn sec" style="flex:none" onclick="closeModal()">Закрыть</button></div>`);
+  return false}catch(e){return true}}
 /* ---------- TON Connect (как в win-ton: подключение кошелька + sendTransaction) ---------- */
 let TC=null,TON=null,TONW=0;
 function crc32c(b){let c=-1;for(const x of b){c^=x;for(let k=0;k<8;k++)c=c&1?(c>>>1)^0x82F63B78:c>>>1}return(~c)>>>0}
@@ -895,9 +920,9 @@ const isAdmin=()=>ADM.admin||ADMINS.includes(user.id);
 function adminHtml(){if(!isAdmin())return'';return `<div class="panel"><div class="row"><h2 style="margin:0;flex:1">🛠 Админка</h2><button class="btn" style="flex:none;padding:10px 18px" onclick="go('admin')">Открыть</button></div></div>`}
 async function admCall(act,body){
  if(!API||!tg||!tg.initData){toast('Нужен сервер (BACKEND_URL) и запуск из Telegram');return null}
- try{const r=await fetch(API+'/admin',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(Object.assign({init:tg.initData,act},body))});const j=await r.json();if(!j.ok){toast('Ошибка: '+(j.err||r.status));return null}return j}catch(e){toast('Нет связи с сервером');return null}}
+ let r=null;try{r=await fetch(API+'/admin',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(Object.assign({init:tg.initData,act},body))});const j=await r.json();if(!j.ok){toast('Ошибка: '+(j.err||r.status));return null}return j}catch(e){let h='';try{h=new URL(API).host.slice(0,28)}catch(x){}toast(r?'Сервер ответил не так (код '+r.status+'). Проверь, что туннель и бот запущены':'Нет связи с сервером '+h+'. Скорее всего старая ссылка туннеля: обнови BACKEND_URL и отправь боту /start заново');return null}}
 let AD={tab:'stats',sel:'all',selName:'Все игроки',users:[]};
-const ADT=[['stats','Обзор'],['give','Выдать'],['players','Игроки'],['wd','Вывод'],['cfg','Проценты'],['adm','Админы']];
+const ADT=[['stats','Обзор'],['give','Выдать'],['players','Игроки'],['wd','Вывод'],['promo','Промо'],['tasks','Задания'],['act','Активность'],['dm','Сообщения'],['cfg','Проценты'],['adm','Админы']];
 const ago=t=>{const s=Math.max(0,Math.floor(Date.now()/1000-t));return s<60?'только что':s<3600?Math.floor(s/60)+' мин назад':s<86400?Math.floor(s/3600)+' ч назад':Math.floor(s/86400)+' дн назад'};
 const admTarget=()=>{const e=document.getElementById('aid');const v=e?e.value.trim():'';return v||AD.sel};
 const SEL='width:100%;padding:12px;border-radius:14px;background:#10142a;color:#fff;border:1px solid var(--line);margin:4px 0';
@@ -911,7 +936,7 @@ async function adTab(tab){
  const b=document.getElementById('adb');if(!b)return;b.innerHTML='<div class="mut">Загрузка…</div>';
  if(tab==='stats'){const j=await admCall('stats');if(!j||!document.getElementById('adb'))return;const d=await admCall('deposits');
   document.getElementById('adb').innerHTML=`<div class="statg"><div class="mut">Игроков<b>${j.players}</b></div><div class="mut">Были за 24 ч<b>${j.active24}</b></div><div class="mut">Пополнено TON<b>${j.dep_ton}</b></div><div class="mut">Пополнено ₽<b>${fmt(j.dep_rub)}</b></div><div class="mut">Заявок на вывод<b>${j.pending}</b></div><div class="mut">Админов<b>${j.admins}</b></div></div>
-  <p class="mut">TON: ${j.ton?'включён':'не настроен (TON_WALLET и TON_RATE в config.txt)'} · общий бонус: +${j.boost.boost||0}% выигрыш, +${j.boost.luck||0}% удача</p>
+  <p class="mut">TON: ${j.ton?'включён':'не настроен (TON_WALLET и TON_RATE в config.txt)'} · общий бонус: +${(j.boost||{}).boost||0}% выигрыш, +${(j.boost||{}).luck||0}% удача</p>
   <h2>Последние пополнения TON</h2>${d&&d.list.length?d.list.map(x=>`<div class="arow"><div class="av0">${x.ok?'✓':'?'}</div><div><b>${esc(x.name)}</b> ${x.uid?'· '+x.uid:''}<br><small>${x.ton} TON${x.ok?' → '+fmt(x.rub)+' ₽':' · не зачислено'} · ${ago(x.t)}</small></div></div>`).join(''):'<div class="empty">Пока пусто</div>'}`;return}
  if(tab==='give'){const items=Object.keys(IT).filter(k=>!IT[k].gram&&!IT[k].nothing);
   b.innerHTML=`<div class="panel adm"><b>Кому:</b> <span id="asel">${esc(AD.selName)}</span> <button class="mini" onclick="AD.sel='all';AD.selName='Все игроки';adTab('give')">Все</button><input id="aid" placeholder="или введи Telegram ID вручную"></div>
@@ -927,17 +952,38 @@ async function adTab(tab){
    ${w.status==='pending'?`<div class="row" style="margin-top:8px"><button class="mini g" style="flex:1;padding:12px" onclick="adWd(${w.id},'paid')">✅ Выплачено</button><button class="mini r" style="flex:1;padding:12px" onclick="adWd(${w.id},'rejected')">❌ Отклонить</button></div>`:`<div style="margin-top:6px;font-weight:800">${w.status==='paid'?'✅ выплачено':'❌ отклонено, деньги возвращены'}</div>`}</div>`).join(''):'<div class="empty">Заявок пока нет</div>';return}
  if(tab==='cfg'){const j=await admCall('stats');if(!j||!document.getElementById('adb'))return;
   document.getElementById('adb').innerHTML=`<div class="panel adm"><b>Кому:</b> <span>${esc(AD.selName)}</span> <button class="mini" onclick="AD.sel='all';AD.selName='Все игроки';adTab('cfg')">Все</button><input id="aid" placeholder="или введи Telegram ID вручную"></div>
-  <div class="panel adm"><div class="mut">Бонус к выигрышам в играх и шансу апгрейда, % (0 = выкл). Удача: рост шанса дорогих предметов в кейсах, %. Сейчас для всех: +${j.boost.boost||0}% / +${j.boost.luck||0}%.</div><input id="ab" type="number" placeholder="Бонус к выигрышу, %"><input id="al" type="number" placeholder="Удача в кейсах, %"><button class="btn" style="width:100%;margin-top:6px" onclick="admCfg()">Применить</button></div>`;return}
+  <div class="panel adm"><div class="mut">Бонус к выигрышам в играх и шансу апгрейда, % (0 = выкл). Удача: рост шанса дорогих предметов в кейсах, %. Сейчас для всех: +${(j.boost||{}).boost||0}% / +${(j.boost||{}).luck||0}%.</div><input id="ab" type="number" placeholder="Бонус к выигрышу, %"><input id="al" type="number" placeholder="Удача в кейсах, %"><button class="btn" style="width:100%;margin-top:6px" onclick="admCfg()">Применить</button></div>`;return}
+ if(tab==='promo'){const j=await admCall('promo_list');if(!j||!document.getElementById('adb'))return;
+  document.getElementById('adb').innerHTML=`<div class="panel adm"><b>Новый промокод</b><input id="pc" placeholder="Код (пусто = случайный)"><select id="pt" style="${SEL}" onchange="pmType()"><option value="money">Деньги</option><option value="item">Предмет / NFT</option><option value="case">Бесплатный кейс</option></select><div id="pvw"></div><input id="pm" type="number" placeholder="На сколько человек (0 = без лимита)" value="0"><input id="pd" type="number" placeholder="Сколько дней действует (0 = всегда)" value="0"><label class="mut" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="pa" style="width:auto"> Объявить всем в личку бота</label><button class="btn" style="width:100%" onclick="pmAdd()">Создать промокод</button></div>
+  <h2>Промокоды</h2>${j.list.length?j.list.map(p=>`<div class="arow"><div class="av0">🎟</div><div><b>${esc(p.code)}</b><br><small>${esc(p.text)} · использовано ${p.used}${p.max?'/'+p.max:''}${p.until?' · до '+new Date(p.until*1000).toLocaleDateString('ru-RU'):''}</small></div><button class="mini r" onclick="pmDel('${esc(p.code)}')">Удалить</button></div>`).join(''):'<div class="empty">Промокодов пока нет</div>'}`;pmType();return}
+ if(tab==='tasks'){const j=await admCall('task_list');if(!j||!document.getElementById('adb'))return;
+  document.getElementById('adb').innerHTML=`<div class="panel adm"><b>Новое задание</b><input id="tt" placeholder="Название"><input id="td" placeholder="Описание (необязательно)"><input id="tu" placeholder="Ссылка https://… (необязательно)"><input id="tr" type="number" placeholder="Награда, ₽"><select id="tk" style="${SEL}"><option value="link">Ссылка (без проверки)</option><option value="sub">Подписка на канал/чат (проверяется)</option><option value="tag">Текст в имени профиля (проверяется)</option></select><input id="tg" placeholder="Для проверки: @канал или текст для имени"><label class="mut" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="tdl" style="width:auto"> Награда каждый день</label><button class="btn" style="width:100%" onclick="tkAdd()">Создать задание</button><div class="mut" style="margin-top:6px">Для проверки подписки бот должен быть админом этого канала или чата.</div></div>
+  <h2>Задания</h2>${j.list.map(x=>`<div class="arow"><div class="av0">${x.on?'✅':'⏸'}</div><div><b>${esc(x.title)}</b><br><small>+${fmt(x.reward)} ₽ · ${x.kind==='sub'?'подписка '+esc(x.target):x.kind==='tag'?'в имени '+esc(x.target):'ссылка'}${x.daily?' · каждый день':''}</small></div><div style="display:grid;gap:4px"><button class="mini" onclick="tkToggle(${x.id})">${x.on?'Выкл':'Вкл'}</button><button class="mini r" onclick="tkDel(${x.id})">Удалить</button></div></div>`).join('')}`;return}
+ if(tab==='act'){const j=await admCall('activity',{uid:AD.actUid||''});if(!j||!document.getElementById('adb'))return;
+  document.getElementById('adb').innerHTML=`<div class="row"><input id="aau" placeholder="ID игрока (пусто = все)" value="${esc(AD.actUid||'')}"><button class="btn" style="flex:none;padding:12px 16px" onclick="AD.actUid=document.getElementById('aau').value.trim();adTab('act')">Показать</button></div><div style="margin-top:10px">${j.list.length?j.list.map(a=>`<div class="arow"><div class="av0">${esc((a.name[0]||'?').toUpperCase())}</div><div><b>${esc(a.name)}</b> <small>${ago(a.t)} · id ${a.uid}</small><br>${esc(a.text)}</div></div>`).join(''):'<div class="empty">Пока нет событий</div>'}</div>`;return}
+ if(tab==='dm'){const j=await admCall('dm_get');if(!j||!document.getElementById('adb'))return;
+  const f=(k,n,h)=>`<div class="panel adm"><b>${n}</b><div class="mut">${h}</div><textarea id="dt_${k}" rows="3" style="${SEL};font:inherit">${esc(j.tpl[k])}</textarea><button class="mini" onclick="dmTest('${k}')">Прислать мне пример</button></div>`;
+  document.getElementById('adb').innerHTML=`<div class="panel adm"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="dmon" style="width:auto" ${j.dm.on?'checked':''}> Присылать игрокам 1 сообщение в день</label><input id="dmh" type="number" min="0" max="23" value="${j.dm.hour}" placeholder="С какого часа (по времени сервера)"><div class="mut">Приоритет: кейс разблокировался → выигрыш другого игрока (от 50 ₽) → напоминание о заданиях.</div></div>
+  ${f('win','Выигрыш другого игрока','Переменные: {name} {amount} {game}')}${f('case','Разблокировался кейс','Без переменных')}${f('promo','Новый промокод','Переменные: {code} {desc}')}${f('tasks','Напоминание о заданиях','Без переменных')}<button class="btn" style="width:100%" onclick="dmSave()">Сохранить сообщения</button>`;return}
  if(tab==='adm'){const j=await admCall('admins');if(!j||!document.getElementById('adb'))return;
   b.innerHTML=`<div class="panel adm"><b>Выдать админку</b><input id="nadm" type="number" inputmode="numeric" placeholder="Telegram ID"><button class="btn" style="width:100%;margin-top:6px" onclick="adAdd(document.getElementById('nadm').value)">Сделать админом</button><div class="mut" style="margin-top:6px">ID можно взять во вкладке «Игроки». Админ получит личное сообщение от бота.</div></div>
   <h2>Админы</h2>${j.admins.map(a=>`<div class="arow"><div class="av0">${a.owner?'👑':'🛠'}</div><div><b>${esc(a.name)}</b>${a.un?' @'+esc(a.un):''}<br><small>id ${a.id} · ${a.owner?'владелец (из config.txt)':'админ'}</small></div>${!a.owner&&j.me_owner?`<button class="mini r" onclick="adDel(${a.id})">Убрать</button>`:''}</div>`).join('')}`}
 }
 function adList(){const q=((document.getElementById('aq')||{}).value||'').toLowerCase(),el=document.getElementById('alist');if(!el)return;
  const rows=AD.users.filter(u=>!q||(u.name+' '+u.un+' '+u.id).toLowerCase().includes(q));
- el.innerHTML=rows.length?rows.map(u=>`<div class="arow"><div class="av0">${esc((u.name[0]||'?').toUpperCase())}</div><div><b>${esc(u.name)}</b>${u.un?' @'+esc(u.un):''}${u.admin?' 🛠':''}<br><small>id ${u.id} · пополнил ${fmt(u.dep)} ₽ · ${ago(u.t)}</small></div><div style="display:grid;gap:4px"><button class="mini" onclick="AD.sel='${u.id}';AD.selName='${esc(u.name).replace(/'/g,'')} (${u.id})';adTab('give')">Выбрать</button>${u.admin?(ADM.owner?`<button class="mini r" onclick="adDel(${u.id})">Убрать админа</button>`:''):`<button class="mini g" onclick="adAdd(${u.id})">Дать админку</button>`}</div></div>`).join(''):'<div class="empty">Никого не найдено</div>'}
+ el.innerHTML=rows.length?rows.map(u=>`<div class="arow"><div class="av0">${esc((u.name[0]||'?').toUpperCase())}</div><div><b>${esc(u.name)}</b>${u.un?' @'+esc(u.un):''}${u.admin?' 🛠':''}<br><small>id ${u.id} · пополнил ${fmt(u.dep)} ₽ · ${ago(u.t)}</small></div><div style="display:grid;gap:4px"><button class="mini" onclick="AD.sel='${u.id}';AD.selName='${esc(u.name).replace(/'/g,'')} (${u.id})';adTab('give')">Выбрать</button><button class="mini" onclick="AD.actUid='${u.id}';adTab('act')">Действия</button>${u.admin?(ADM.owner?`<button class="mini r" onclick="adDel(${u.id})">Убрать админа</button>`:''):`<button class="mini g" onclick="adAdd(${u.id})">Дать админку</button>`}</div></div>`).join(''):'<div class="empty">Никого не найдено</div>'}
 function admConfirm(text,fn){window.__cf=fn;modal(`<h3>Подтверди</h3><p class="mut">${esc(text)}</p><div class="row"><button class="btn" onclick="closeModal();window.__cf()">Да</button><button class="btn sec" style="flex:none" onclick="closeModal()">Отмена</button></div>`)}
 async function admGrant(type,v){const j=await admCall('grant',{to:admTarget(),type,v});if(j)toast('Выдано ✓')}
 async function admCfg(){const j=await admCall('cfg',{to:admTarget(),boost:parseFloat(document.getElementById('ab').value)||0,luck:parseFloat(document.getElementById('al').value)||0});if(j){toast('Проценты применены ✓');adTab('cfg')}}
+function pmType(){const t=document.getElementById('pt'),w=document.getElementById('pvw');if(!t||!w)return;
+ w.innerHTML=t.value==='money'?'<input id="pv" type="number" placeholder="Сумма, ₽">':t.value==='item'?`<select id="pv" style="${SEL}">${Object.keys(IT).filter(k=>!IT[k].gram&&!IT[k].nothing).map(k=>`<option value="${k}">${esc(IT[k].n)} · ${IT[k].p} ₽</option>`).join('')}</select>`:`<select id="pv" style="${SEL}">${Object.keys(CASES).filter(k=>k!=='daily').map(k=>`<option value="${k}">${esc(CASES[k].n)}</option>`).join('')}</select>`}
+async function pmAdd(){const g=i=>document.getElementById(i).value;const j=await admCall('promo_add',{code:g('pc'),ptype:g('pt'),v:g('pv'),max:g('pm'),days:g('pd'),announce:document.getElementById('pa').checked});if(j){toast('Промокод создан: '+j.code);adTab('promo')}}
+async function pmDel(c){const j=await admCall('promo_del',{code:c});if(j)adTab('promo')}
+async function tkAdd(){const g=i=>document.getElementById(i).value;const j=await admCall('task_add',{title:g('tt'),desc:g('td'),url:g('tu'),reward:g('tr'),kind:g('tk'),target:g('tg'),daily:document.getElementById('tdl').checked});if(j){toast('Задание создано');adTab('tasks')}}
+async function tkToggle(id){const j=await admCall('task_toggle',{id});if(j)adTab('tasks')}
+async function tkDel(id){const j=await admCall('task_del',{id});if(j)adTab('tasks')}
+async function dmSave(){const g=k=>document.getElementById('dt_'+k).value;const j=await admCall('dm_set',{on:document.getElementById('dmon').checked,hour:document.getElementById('dmh').value,tpl:{win:g('win'),case:g('case'),promo:g('promo'),tasks:g('tasks')}});if(j)toast('Сохранено ✓')}
+async function dmTest(key){await dmSave();const j=await admCall('dm_test',{key});if(j)toast('Отправил тебе в личку')}
 async function admBroadcast(){const e=document.getElementById('abr');const j=await admCall('broadcast',{text:e?e.value:''});if(j)toast('Рассылка запущена: '+j.n+' чел.')}
 async function adWd(id,status){const j=await admCall('wd_set',{id,status});if(j){toast('Готово ✓');adTab('wd')}}
 async function adAdd(id){const j=await admCall('add_admin',{to:String(id)});if(j){toast('Админ добавлен ✓');adTab(AD.tab)}}
@@ -988,6 +1034,7 @@ setInterval(poll,4000);poll();setInterval(grants,8000);setTimeout(grants,1500);s
 {const av=document.getElementById('av');if(user.photo_url)av.style.backgroundImage=`url(${user.photo_url})`;else av.textContent=(uname[0]||'?').toUpperCase()}
 if((S.rv||0)<2){S.bal=0;S.rv=2;save()}
 document.getElementById('spimg').src=BIG;
+if(!window.TON_CONNECT_UI){const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/@tonconnect/ui@2/dist/tonconnect-ui.min.js';document.head.appendChild(s)}
 setBal(0);go('home');
 setTimeout(()=>{const s=document.getElementById('splash');if(s){s.classList.add('hide');setTimeout(()=>s.remove(),500)}},1500);
 document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('button'))hap('light')},true);
